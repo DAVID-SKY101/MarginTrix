@@ -47,6 +47,37 @@ const dateTimeLabel = (value) => {
   return `${parsed.toLocaleDateString("en-NG", { month: "short", day: "numeric", year: "numeric" })} · ${parsed.toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", hour12: true })}`;
 };
 
+const formatBusinessName = (value) =>
+  String(value || "Your business").trim().toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+
+const formatProductLabel = (value) =>
+  String(value || "Unnamed product").replace(/\s*\[([^\]]+)\]/g, " ($1)");
+
+const serviceCategory = (service) => {
+  const text = `${service.name || ""} ${service.description || ""}`.toLowerCase();
+  if (/consult|advis|coach|account|bookkeep|design/.test(text)) return "consulting";
+  if (/repair|mainten|fix|service/.test(text)) return "repairs";
+  if (/install|setup|fitting/.test(text)) return "installation";
+  return "other";
+};
+
+const getPreviousMonth = (month) => {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const date = new Date(year, monthNumber - 2, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+};
+
+const comparisonLabel = (current, previous) => {
+  if (previous === 0) return current > 0 ? "New vs last month" : "No change vs last month";
+  const change = ((current - previous) / Math.abs(previous)) * 100;
+  return `${change > 0 ? "+" : ""}${change.toFixed(1)}% vs last month`;
+};
+
+const marginComparisonLabel = (current, previous) => {
+  const change = current - previous;
+  return `${change > 0 ? "+" : ""}${change.toFixed(1)} pts vs last month`;
+};
+
 function getUserDetails(user) {
   if (!user) return null;
 
@@ -110,6 +141,7 @@ function getFinancials(items) {
 }
 
 function LineChart({ transactions, month, range = "1M", onRangeChange }) {
+  const [hoveredPoint, setHoveredPoint] = useState(null);
   const [year, monthNumber] = month.split("-").map(Number);
   const monthEnd = new Date(year, monthNumber, 0);
   const todayDate = new Date(`${today()}T12:00:00`);
@@ -229,6 +261,14 @@ function LineChart({ transactions, month, range = "1M", onRangeChange }) {
     return `₦${Math.round(value)}`;
   };
 
+  const updateHoveredPoint = (clientX, svgElement) => {
+    const bounds = svgElement.getBoundingClientRect();
+    const chartX = ((clientX - bounds.left) / bounds.width) * width;
+    const index = points.reduce((nearest, point, pointIndex) =>
+      Math.abs(point.x - chartX) < Math.abs(points[nearest].x - chartX) ? pointIndex : nearest, 0);
+    setHoveredPoint({ ...points[index], index });
+  };
+
   return (
     <div className="chart-wrap">
       <svg
@@ -236,6 +276,10 @@ function LineChart({ transactions, month, range = "1M", onRangeChange }) {
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={`Business revenue performance chart for ${range}`}
+        onMouseMove={(event) => updateHoveredPoint(event.clientX, event.currentTarget)}
+        onTouchStart={(event) => updateHoveredPoint(event.touches[0].clientX, event.currentTarget)}
+        onTouchMove={(event) => updateHoveredPoint(event.touches[0].clientX, event.currentTarget)}
+        onMouseLeave={() => setHoveredPoint(null)}
       >
         <defs>
           <linearGradient id="revenueGradient" x1="0" y1="0" x2="0" y2="1">
@@ -260,6 +304,8 @@ function LineChart({ transactions, month, range = "1M", onRangeChange }) {
         {area && <path d={area} className="chart-area" />}
         {line && <path d={line} className="chart-line" />}
 
+        {hoveredPoint && <line x1={hoveredPoint.x} y1={top} x2={hoveredPoint.x} y2={baseline} className="chart-crosshair" />}
+
         {points.map((point, index) => (
           <circle
             key={`${point.label}-${index}`}
@@ -267,6 +313,11 @@ function LineChart({ transactions, month, range = "1M", onRangeChange }) {
             cy={point.y}
             r={range === "1D" ? "5" : "3.5"}
             className="chart-point"
+            tabIndex="0"
+            onMouseEnter={() => setHoveredPoint({ ...point, index })}
+            onFocus={() => setHoveredPoint({ ...point, index })}
+            onBlur={() => setHoveredPoint(null)}
+            onClick={() => setHoveredPoint({ ...point, index })}
           >
             <title>{`${point.label}: ${money(point.value)}`}</title>
           </circle>
@@ -284,6 +335,8 @@ function LineChart({ transactions, month, range = "1M", onRangeChange }) {
           </text>
         ))}
       </svg>
+
+      {hoveredPoint && <div className="chart-hover-tooltip" style={{ left: `${(hoveredPoint.x / width) * 100}%`, top: `${(hoveredPoint.y / height) * 100}%` }} role="status"><strong>{money(hoveredPoint.value)}</strong><span>{hoveredPoint.label}</span></div>}
 
       {onRangeChange && (
         <div className="chart-range-switch" role="group" aria-label="Chart date range">
@@ -458,7 +511,12 @@ function App() {
   const [aiPrompt, setAiPrompt] = useState("");
   const [auth, setAuth] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [page, setPage] = useState("signup");
+  const [page, setPage] = useState(() => {
+    if (window.location.pathname === "/login") return "login";
+    if (window.location.pathname === "/signup") return "signup";
+    if (window.location.pathname === "/dashboard") return "dashboard";
+    return "landing";
+  });
 
   const [transactions, setTransactions] = useState([]);
   const [inventory, setInventory] = useState([]);
@@ -470,6 +528,12 @@ function App() {
   const [serviceCatalog, setServiceCatalog] = useState([]);
   const [serviceRecords, setServiceRecords] = useState([]);
   const [servicePaymentAmounts, setServicePaymentAmounts] = useState({});
+  const [serviceSearch, setServiceSearch] = useState("");
+  const [serviceFilter, setServiceFilter] = useState("all");
+  const [recordSearch, setRecordSearch] = useState("");
+  const [recordFilter, setRecordFilter] = useState("all");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [readNotificationIds, setReadNotificationIds] = useState([]);
   const [serviceForm, setServiceForm] = useState({ name: "", description: "", price: "", cost: "" });
   const [serviceRecordForm, setServiceRecordForm] = useState({ service_id: "", customer_name: "", amount: "", paid_amount: "", service_date: today(), notes: "" });
   const [selectedReceiptId, setSelectedReceiptId] = useState(null);
@@ -535,6 +599,13 @@ function App() {
     () => getFinancials(monthTransactions),
     [monthTransactions]
   );
+
+  const previousMonth = getPreviousMonth(selectedMonth);
+  const previousMonthRange = getMonthRange(previousMonth);
+  const previousMonthTransactions = transactions.filter(
+    (item) => item.transaction_date >= previousMonthRange.start && item.transaction_date <= previousMonthRange.end
+  );
+  const previousMonthTotals = getFinancials(previousMonthTransactions);
 
   const yearTransactions = useMemo(
     () =>
@@ -649,8 +720,8 @@ function App() {
       .map((sale) => ({
       id: `sale-${sale.id}`,
       kind: "sale",
-      title: sale.receipt_number || "Product sale",
-      detail: (sale.items || []).map((item) => `${item.quantity} × ${item.product_name_snapshot}`).join(", ") || "Completed product sale",
+      title: `Sale: ${formatProductLabel(sale.items?.[0]?.product_name_snapshot || "Product sale")}${sale.receipt_number ? ` (#${String(sale.receipt_number).slice(0, 7)})` : ""}`,
+      detail: (sale.items || []).map((item) => `${item.quantity} × ${formatProductLabel(item.product_name_snapshot)}`).join(", ") || "Completed product sale",
       amount: Number(sale.total ?? sale.subtotal ?? 0),
       date: sale.sale_date || sale.created_at,
       timestamp: sale.created_at || sale.sale_date,
@@ -664,7 +735,18 @@ function App() {
       .map((item) => ({
       id: `transaction-${item.id}`,
       kind: item.transaction_type,
-      title: item.description || (item.transaction_type === "income" ? "Income recorded" : "Expense recorded"),
+      title: (() => {
+        const description = String(item.description || "").trim();
+        const reference = description.match(/\b[A-Z]{2}-[A-Z0-9]{6,}\b/i)?.[0];
+        const readable = description.replace(/\s*[A-Z]{2}-[A-Z0-9]{6,}\b/ig, "").trim();
+        const category = String(item.category || "").toLowerCase();
+        const isCogs = category.includes("cost of goods sold");
+        const matchedSale = reference && salesHistory.find((sale) => String(sale.receipt_number || "").toLowerCase().includes(reference.toLowerCase()));
+        const productName = matchedSale?.items?.[0]?.product_name_snapshot;
+        const prefix = isCogs ? "COGS" : item.transaction_type === "income" ? "Sale" : "Expense";
+        const label = productName ? formatProductLabel(productName) : readable || (isCogs ? "Cost of goods sold" : item.category || "Business transaction");
+        return `${prefix}: ${label}${reference ? ` (#${reference.slice(0, 7)})` : ""}`;
+      })(),
       detail: item.category || "Business transaction",
       amount: Number(item.amount || 0),
       date: item.transaction_date,
@@ -806,7 +888,7 @@ function App() {
         setPage("dashboard");
       } else {
         setAuth(null);
-        setPage("signup");
+        setPage(window.location.pathname === "/login" ? "login" : window.location.pathname === "/signup" ? "signup" : "landing");
       }
 
       setAuthLoading(false);
@@ -845,12 +927,54 @@ function App() {
     if (user?.id) loadBusinessData(user.id);
   }, [user?.id]);
 
+  useEffect(() => {
+    if (!user?.id) return;
+    try {
+      const saved = window.localStorage.getItem(`margintrix_read_notifications_${user.id}`);
+      setReadNotificationIds(saved ? JSON.parse(saved) : []);
+    } catch {
+      setReadNotificationIds([]);
+    }
+  }, [user?.id]);
+
   const normalizedBusinessType = normalizeBusinessType(profile.business_type);
   const businessTypeLocked = hasSavedBusinessType && !user?.emailVerified;
   const isServiceBusiness = normalizedBusinessType === "Service-Based";
   const isOrganisation = normalizedBusinessType === "Organisation";
   const showProductFeatures = !isServiceBusiness || isOrganisation;
   const showServiceFeatures = isServiceBusiness || isOrganisation;
+
+  useEffect(() => {
+    if (authLoading) return;
+    const targetPath = user?.id ? "/dashboard" : page === "login" ? "/login" : page === "signup" ? "/signup" : "/";
+    if (window.location.pathname !== targetPath) window.history.replaceState({}, "", targetPath);
+  }, [authLoading, user?.id, page]);
+  const filteredServiceCatalog = serviceCatalog.filter((item) => {
+    const matchesSearch = `${item.name || ""} ${item.description || ""}`.toLowerCase().includes(serviceSearch.trim().toLowerCase());
+    return matchesSearch && (serviceFilter === "all" || serviceCategory(item) === serviceFilter);
+  });
+  const filteredServiceRecords = serviceRecords.filter((item) => {
+    const searchText = `${item.receipt_number || ""} ${item.service_name_snapshot || ""} ${item.customer_name || ""}`.toLowerCase();
+    const paid = Number(item.paid_amount || 0);
+    const amount = Number(item.amount || 0);
+    const status = paid >= amount ? "paid" : paid > 0 ? "partial" : "pending";
+    return searchText.includes(recordSearch.trim().toLowerCase()) && (recordFilter === "all" || status === recordFilter);
+  });
+
+  async function toggleServiceStatus(service) {
+    setSaving(true);
+    setError("");
+    try {
+      const { error: updateError } = await supabase.from("service_catalog").update({ active: service.active === false }).eq("id", service.id).eq("user_id", user.id);
+      if (updateError) throw updateError;
+      await loadBusinessData(user.id);
+      showMessage(`${service.name} ${service.active === false ? "activated" : "paused"}.`);
+    } catch (err) {
+      showError(err.message || "Could not update this service.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function addService(event) {
     event.preventDefault();
@@ -1372,9 +1496,9 @@ function App() {
     ...(showProductFeatures
       ? [["sales", "sales", "Sales"], ["inventory", "inventory", "Inventory"]]
       : showServiceFeatures
-        ? [["services", "services", "Services"], ["service-records", "service-records", "Records"]]
+        ? [["services", "services", "Service Catalogue"], ["service-records", "service-records", "Service Records"]]
         : [["sales", "sales", "Sales"], ["inventory", "inventory", "Inventory"]]),
-    ...(showServiceFeatures && showProductFeatures ? [["services", "service-records", "Service Catalogue"], ["service-records", "transactions", "Service Records"]] : []),
+    ...(showServiceFeatures && showProductFeatures ? [["services", "service-records", "Service Catalogue"], ["service-records", "service-records", "Service Records"]] : []),
     ["transactions", "transactions", "Transactions & Expenses"],
     ["reports", "reports", "Reports & Analytics"],
     ["insights", "insights", "Business Insights"],
@@ -1459,6 +1583,39 @@ function App() {
     }
   }
 
+  const insightAlerts = [
+    ...inventory
+      .filter((item) => Number(item.quantity) <= Math.max(20, Number(item.low_stock_threshold || 0)))
+      .map((item) => ({
+        id: `stock-${item.id}`,
+        title: `Low stock: ${item.product_name}`,
+        detail: `${item.quantity} unit(s) remaining. Review stock in Inventory.`,
+        timestamp: item.updated_at || item.created_at || today(),
+        destination: "inventory",
+      })),
+    ...(monthTotals.revenue > 0 && monthTotals.margin < 10
+      ? [{ id: `margin-${selectedMonth}`, title: "Profit margin below target", detail: `Current margin is ${monthTotals.margin.toFixed(1)}%. Review this month's Business Insights.`, timestamp: today(), destination: "insights" }]
+      : []),
+    ...(monthTotals.expenses > monthTotals.revenue
+      ? [{ id: `expenses-${selectedMonth}`, title: "Expenses exceed revenue", detail: `Recorded operating expenses are higher than revenue for ${selectedMonth}.`, timestamp: today(), destination: "insights" }]
+      : []),
+  ];
+  const unreadNotifications = insightAlerts.filter((item) => !readNotificationIds.includes(item.id));
+
+  function markNotificationRead(notification) {
+    const updated = [...new Set([...readNotificationIds, notification.id])];
+    setReadNotificationIds(updated);
+    try { window.localStorage.setItem(`margintrix_read_notifications_${user.id}`, JSON.stringify(updated)); } catch { /* Local storage may be unavailable. */ }
+    setNotificationsOpen(false);
+    setPage(notification.destination);
+  }
+
+  function markAllNotificationsRead() {
+    const updated = [...new Set([...readNotificationIds, ...insightAlerts.map((item) => item.id)])];
+    setReadNotificationIds(updated);
+    try { window.localStorage.setItem(`margintrix_read_notifications_${user.id}`, JSON.stringify(updated)); } catch { /* Local storage may be unavailable. */ }
+  }
+
   if (authLoading) {
     return (
       <main className="signup-page">
@@ -1479,6 +1636,16 @@ function App() {
   }
 
   if (!auth || !user) {
+    if (page === "landing") {
+      return (
+        <main className="public-landing">
+          <header className="landing-header"><a className="landing-brand" href="/" aria-label="MarginTrix home"><img src={lightLogo} alt="" /><span>Margin<span>Trix</span></span></a><nav aria-label="Public navigation"><a href="#features">Platform</a><button type="button" className="landing-signin" onClick={() => setPage("login")}>Sign in</button><button type="button" className="primary-button" onClick={() => setPage("signup")}>Create account <span aria-hidden="true">→</span></button></nav></header>
+          <section className="landing-hero"><div className="landing-hero-copy"><p className="landing-kicker">BUSINESS INTELLIGENCE FOR EVERYDAY DECISIONS</p><h1>Margin<span>Trix</span></h1><p className="landing-tagline">Know your numbers. Grow with confidence.</p><p className="landing-description">Bring sales, stock, services and expenses into one clear workspace, built for the way Nigerian businesses operate.</p><div className="landing-actions"><button type="button" className="primary-button" onClick={() => setPage("signup")}>Get started <span aria-hidden="true">→</span></button><a className="landing-demo-link" href="#features">Explore the platform <span aria-hidden="true">↓</span></a></div><div className="landing-proof"><span>₦ Naira-native</span><span>Inventory + services</span><span>Insights from your records</span></div></div><div className="landing-hero-media"><img src="/images/business-services.webp" alt="A service professional planning work with a customer" /><div className="landing-media-caption"><span className="landing-caption-mark">M</span><div><strong>One view of your business</strong><small>Sales · Inventory · Service records</small></div></div></div></section>
+          <section className="landing-features" id="features"><div className="landing-section-heading"><span>THE WORKSPACE</span><h2>Make each business decision clearer.</h2></div><div className="landing-feature-grid"><article><span className="landing-feature-icon">↗</span><h3>Track performance</h3><p>See revenue, expenses and profit trends based on your saved transactions.</p></article><article><span className="landing-feature-icon">▦</span><h3>Manage inventory</h3><p>Keep stock and product sales in view, with low-inventory alerts when action is needed.</p></article><article><span className="landing-feature-icon">▣</span><h3>Run service work</h3><p>Catalogue services, record customer jobs and follow payments through to completion.</p></article></div></section>
+          <footer className="landing-footer"><span>MarginTrix Business Intelligence</span><button type="button" onClick={() => setPage("signup")}>Start your workspace <span aria-hidden="true">→</span></button></footer>
+        </main>
+      );
+    }
     return page === "signup" ? (
       <Signup
         onSignupSuccess={() => setPage("login")}
@@ -1642,6 +1809,11 @@ function App() {
             <span>{label}</span>
           </button>
         ))}
+        <button type="button" className={`mobile-notification-nav ${notificationsOpen ? "active" : ""}`} onClick={() => setNotificationsOpen((open) => !open)} aria-label={`${unreadNotifications.length} unread notifications`} aria-expanded={notificationsOpen}>
+          <span className="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg></span>
+          <span>Alerts</span>
+          {unreadNotifications.length > 0 && <span className="mobile-notification-count">{Math.min(unreadNotifications.length, 9)}</span>}
+        </button>
         <button
           type="button"
           className={`mobile-bottom-more ${moreMenuOpen || moreNavItems.some(([id]) => id === page) ? "active" : ""}`}
@@ -1653,6 +1825,7 @@ function App() {
           <span>More</span>
         </button>
       </nav>
+      {notificationsOpen && <section className="mobile-notification-popover" role="dialog" aria-label="Business insight notifications"><div className="notification-popover-heading"><div><strong>Notifications</strong><span>{unreadNotifications.length} unread</span></div><button type="button" onClick={() => setNotificationsOpen(false)} aria-label="Close notifications">×</button></div><div className="notification-feed">{insightAlerts.length ? insightAlerts.map((item) => <button type="button" className={`notification-item ${readNotificationIds.includes(item.id) ? "is-read" : ""}`} key={item.id} onClick={() => markNotificationRead(item)}><span className="notification-item-dot" aria-hidden="true"/><span className="notification-item-copy"><strong>{item.title}</strong><small>{item.detail}</small><time>{dateTimeLabel(item.timestamp)}</time></span></button>) : <p className="notification-empty">You’re all caught up. New inventory and performance alerts will appear here.</p>}</div><div className="notification-popover-footer"><button type="button" onClick={markAllNotificationsRead} disabled={!unreadNotifications.length}>Mark all read</button></div></section>}
       {moreMenuOpen && (
         <div className="mobile-bottom-more-menu" role="menu" aria-label="More workspace modules">
           <p className="mobile-bottom-more-menu-title">MORE</p>
@@ -1704,13 +1877,14 @@ function App() {
               <span className="mobile-menu-lines" aria-hidden="true"><i></i><i></i><i></i></span>
               <span>Menu</span>
             </button>
-            <button type="button" className="notification-button" onClick={() => setPage(showProductFeatures && lowStockItems.length ? "inventory" : "insights")} aria-label={`${lowStockItems.length} low-stock alerts`} title={lowStockItems.length ? `${lowStockItems.length} low-stock alert(s)` : "View business insights"}>
+            <button type="button" className="notification-button" onClick={() => setNotificationsOpen((open) => !open)} aria-label={`${unreadNotifications.length} unread notifications`} aria-expanded={notificationsOpen} aria-haspopup="dialog" title="Notifications">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
-              {lowStockItems.length > 0 && <span className="notification-count">{Math.min(lowStockItems.length, 9)}</span>}
+              {unreadNotifications.length > 0 && <span className="notification-count">{Math.min(unreadNotifications.length, 9)}</span>}
             </button>
-            <button type="button" className="topbar-avatar" onClick={() => setPage("profile")} aria-label="Open business profile">{(user.fullName || "U").trim().charAt(0).toUpperCase()}</button>
+            <div className="account-tooltip-wrap"><button type="button" className="topbar-avatar" onClick={() => setPage("profile")} aria-label="Open business profile">{(user.fullName || "U").trim().charAt(0).toUpperCase()}</button><span className="account-tooltip" role="tooltip">Account</span></div>
             <button type="button" className="topbar-refresh" onClick={() => loadBusinessData(user.id)} disabled={loading} title="Refresh business data" aria-label="Refresh business data">{loading ? "…" : "↻"}</button>
           </div>
+          {notificationsOpen && <section className="notification-popover" role="dialog" aria-label="Business insight notifications"><div className="notification-popover-heading"><div><strong>Notifications</strong><span>{unreadNotifications.length} unread</span></div><button type="button" onClick={() => setNotificationsOpen(false)} aria-label="Close notifications">×</button></div><div className="notification-feed">{insightAlerts.length ? insightAlerts.map((item) => <button type="button" className={`notification-item ${readNotificationIds.includes(item.id) ? "is-read" : ""}`} key={item.id} onClick={() => markNotificationRead(item)}><span className="notification-item-dot" aria-hidden="true"/><span className="notification-item-copy"><strong>{item.title}</strong><small>{item.detail}</small><time>{dateTimeLabel(item.timestamp)}</time></span></button>) : <p className="notification-empty">You’re all caught up. New inventory and performance alerts will appear here.</p>}</div><div className="notification-popover-footer"><button type="button" onClick={markAllNotificationsRead} disabled={!unreadNotifications.length}>Mark all read</button></div></section>}
         </header>
 
         {mobileMenuOpen && (
@@ -1799,7 +1973,7 @@ function App() {
                 <p className="eyebrow light">YOUR BUSINESS AT A GLANCE</p>
                 <h2>Welcome back, {user.fullName}</h2>
                 <p>
-                  <span className="dashboard-hero-business-name">{profile.business_name || "Your business"}</span>
+                  <span className="dashboard-hero-business-name">{formatBusinessName(profile.business_name)}</span>
                   <span className="dashboard-hero-description"> · A clearer view of your performance, activity and opportunities.</span>
                 </p>
               </div>
@@ -1813,18 +1987,20 @@ function App() {
               <label className="dashboard-month-picker" htmlFor="dashboard-month"><span>Period</span><input id="dashboard-month" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /></label>
             </section>
 
+            {monthTotals.revenue === 0 && previousMonthTotals.revenue > 0 && <div className="empty-period-notice" role="status"><span>No sales recorded yet in {new Date(`${selectedMonth}-15T12:00:00`).toLocaleDateString("en-NG", { month: "long", year: "numeric" })}.</span><button type="button" onClick={() => setSelectedMonth(previousMonth)}>View {new Date(`${previousMonth}-15T12:00:00`).toLocaleDateString("en-NG", { month: "long" })} activity <span aria-hidden="true">→</span></button></div>}
+
             <section className="metrics dashboard-metrics">
               <article className="metric-card dashboard-metric-card metric-primary">
-                <div className="metric-card-main"><span className="metric-icon red"><MetricIcon type="revenue" /></span><div className="metric-copy"><span className="metric-label">Monthly revenue</span><h2>{money(monthTotals.revenue)}</h2><p>Income recorded this month</p></div></div>
+                <div className="metric-card-main"><span className="metric-icon red"><MetricIcon type="revenue" /></span><div className="metric-copy"><span className="metric-label">Monthly revenue</span><h2>{money(monthTotals.revenue)}</h2><p className={`kpi-comparison ${monthTotals.revenue < previousMonthTotals.revenue ? "is-negative" : ""}`}>{comparisonLabel(monthTotals.revenue, previousMonthTotals.revenue)}</p></div></div>
               </article>
               <article className="metric-card dashboard-metric-card">
-                <div className="metric-card-main"><span className="metric-icon green"><MetricIcon type="profit" /></span><div className="metric-copy"><span className="metric-label">Net profit / loss</span><h2 className={monthTotals.profit < 0 ? "negative" : ""}>{money(monthTotals.profit)}</h2><p>After product costs and expenses</p></div></div>
+                <div className="metric-card-main"><span className="metric-icon green"><MetricIcon type="profit" /></span><div className="metric-copy"><span className="metric-label">Net profit / loss</span><h2 className={monthTotals.profit < 0 ? "negative" : ""}>{money(monthTotals.profit)}</h2><p className={`kpi-comparison ${monthTotals.profit < previousMonthTotals.profit ? "is-negative" : ""}`}>{comparisonLabel(monthTotals.profit, previousMonthTotals.profit)}</p></div></div>
               </article>
               <article className="metric-card dashboard-metric-card">
-                <div className="metric-card-main"><span className="metric-icon gray"><MetricIcon type="expenses" /></span><div className="metric-copy"><span className="metric-label">Operating expenses</span><h2>{money(monthTotals.expenses)}</h2><p>Recorded business expenses</p></div></div>
+                <div className="metric-card-main"><span className="metric-icon gray"><MetricIcon type="expenses" /></span><div className="metric-copy"><span className="metric-label">Operating expenses</span><h2>{money(monthTotals.expenses)}</h2><p className={`kpi-comparison ${monthTotals.expenses > previousMonthTotals.expenses ? "is-negative" : ""}`}>{comparisonLabel(monthTotals.expenses, previousMonthTotals.expenses)}</p></div></div>
               </article>
               <article className="metric-card dashboard-metric-card">
-                <div className="metric-card-main"><span className="metric-icon green"><MetricIcon type="margin" /></span><div className="metric-copy"><span className="metric-label">Profit margin</span><h2 className={monthTotals.margin < 0 ? "negative" : ""}>{monthTotals.margin.toFixed(2)}%</h2><p>Profit as a share of revenue</p></div></div>
+                <div className="metric-card-main"><span className="metric-icon green"><MetricIcon type="margin" /></span><div className="metric-copy"><span className="metric-label">Profit margin</span><h2 className={monthTotals.margin < 0 ? "negative" : ""}>{monthTotals.margin.toFixed(2)}%</h2><p className={`kpi-comparison ${monthTotals.margin < previousMonthTotals.margin ? "is-negative" : ""}`}>{marginComparisonLabel(monthTotals.margin, previousMonthTotals.margin)}</p></div></div>
               </article>
             </section>
 
@@ -1860,7 +2036,7 @@ function App() {
                       {dashboardProducts.filter((item) => item.product_name.toLowerCase().includes(dashboardSearch.trim().toLowerCase())).slice(0, 3).map((item) => (
                         <button type="button" className="market-product-row" key={item.id} onClick={() => setPage("inventory")}>
                           <ProductPlaceholderIcon />
-                          <span className="market-product-copy"><strong>{item.product_name}</strong><small>{item.unitsSold} units sold</small></span>
+                          <span className="market-product-copy"><strong>{formatProductLabel(item.product_name)}</strong><small>{item.unitsSold} units sold</small></span>
                           <span className="market-product-value"><strong>{money(item.salesRevenue)}</strong><small>{item.quantity} in stock</small></span>
                         </button>
                       ))}
@@ -2524,16 +2700,30 @@ function App() {
 
         {showServiceFeatures && page === "services" && (
           <>
-            <section className="welcome compact-welcome"><div><p className="eyebrow light">SERVICE MANAGEMENT</p><h2>Build your service catalogue.</h2><p>Register each service, its standard price, and optional estimated delivery cost. These records power service-level performance analysis.</p></div><div className="welcome-icon">✦</div></section>
-            <section className="metrics"><article className="metric-card"><span>Active services</span><h2>{serviceCatalog.filter((item) => item.active !== false).length}</h2></article><article className="metric-card"><span>Standard catalogue value</span><h2>{money(serviceCatalog.reduce((sum, item) => sum + Number(item.standard_price || 0), 0))}</h2><p>Sum of standard prices; not actual revenue</p></article><article className="metric-card"><span>Estimated delivery cost</span><h2>{money(serviceCatalog.reduce((sum, item) => sum + Number(item.estimated_cost || 0), 0))}</h2><p>Only where costs were supplied</p></article></section>
-            <section className="panel"><div className="section-heading"><div><h2>Add a service</h2><p>Examples: repairs, consulting, design, lessons, catering, installation, or professional services.</p></div></div><form className="data-form" onSubmit={addService}><div><label htmlFor="service-name">Service name</label><input id="service-name" value={serviceForm.name} maxLength={120} onChange={(e) => setServiceForm((v) => ({...v,name:e.target.value}))} required /></div><div><label htmlFor="service-price">Standard price (₦)</label><input id="service-price" type="number" min="1" step="0.01" value={serviceForm.price} onChange={(e) => setServiceForm((v) => ({...v,price:e.target.value}))} required /></div><div><label htmlFor="service-cost">Estimated delivery cost (₦, optional)</label><input id="service-cost" type="number" min="0" step="0.01" value={serviceForm.cost} onChange={(e) => setServiceForm((v) => ({...v,cost:e.target.value}))} /></div><div><label htmlFor="service-description">Description</label><input id="service-description" value={serviceForm.description} maxLength={500} onChange={(e) => setServiceForm((v) => ({...v,description:e.target.value}))} /></div><div className="form-action"><button className="primary-button" disabled={saving}>{saving ? "Saving..." : "Add service"}</button></div></form></section>
+            <section className="service-page-hero"><div className="service-hero-icon" aria-hidden="true">▣</div><div className="service-hero-copy"><p className="eyebrow">SERVICE CATALOGUE</p><h2>Discover &amp; Manage Your Services</h2><p>Explore your available services and set the best value for your business.</p></div><button type="button" className="primary-button" onClick={() => document.getElementById("service-add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}><span aria-hidden="true">＋</span> Add Service</button></section>
+            <section className="service-record-summary"><article><span>Total Services</span><strong>{serviceCatalog.length}</strong><small>Available catalogue entries</small></article><article><span>Active Services</span><strong>{serviceCatalog.filter((item) => item.active !== false).length}</strong><small>Ready to record</small></article><article><span>Pending Service Jobs</span><strong>{serviceRecords.filter((item) => Number(item.paid_amount || 0) < Number(item.amount || 0)).length}</strong><small>Payment still due</small></article><article><span>Highest Service Price</span><strong>{money(Math.max(0, ...serviceCatalog.map((item) => Number(item.standard_price || 0))))}</strong><small>Premium catalogue service</small></article></section>
+            <section className="service-catalogue-controls"><div className="service-category-tabs" role="group" aria-label="Filter services"><button type="button" className={serviceFilter === "all" ? "selected" : ""} onClick={() => setServiceFilter("all")}>All Services ({serviceCatalog.length})</button>{[["consulting", "Consulting"], ["repairs", "Repairs"], ["installation", "Installation"], ["other", "Other"]].map(([value, label]) => <button type="button" key={value} className={serviceFilter === value ? "selected" : ""} onClick={() => setServiceFilter(value)}>{label} ({serviceCatalog.filter((item) => serviceCategory(item) === value).length})</button>)}</div><label className="service-search"><span className="sr-only">Search services</span><span aria-hidden="true">⌕</span><input type="search" value={serviceSearch} onChange={(event) => setServiceSearch(event.target.value)} placeholder="Search services..." /></label></section>
+            <section className="service-card-grid" aria-label="Service catalogue">{filteredServiceCatalog.length ? filteredServiceCatalog.map((item) => <article className="service-catalogue-card" key={item.id}><div className="service-card-top"><span className="service-card-icon" aria-hidden="true">{item.name.trim().charAt(0).toUpperCase()}</span><button type="button" className={`service-status ${item.active === false ? "is-paused" : ""}`} onClick={() => toggleServiceStatus(item)} disabled={saving}>{item.active === false ? "Paused" : "Active"}</button></div><h3>{formatProductLabel(item.name)}</h3><p className="service-card-description">{item.description || "Professional service available for customer bookings."}</p><div className="service-card-price"><strong>{money(item.standard_price)}</strong><span>/ service</span></div><div className="service-card-meta"><span>Estimated cost</span><strong>{item.estimated_cost == null ? "Not supplied" : money(item.estimated_cost)}</strong></div><div className="service-card-actions"><button type="button" className="outline-button" onClick={() => { setServiceRecordForm((previous) => ({ ...previous, service_id: String(item.id), amount: String(item.standard_price) })); setPage("service-records"); }}>Record service <span aria-hidden="true">→</span></button><button type="button" className="service-more-action" onClick={() => toggleServiceStatus(item)} disabled={saving} aria-label={`${item.active === false ? "Activate" : "Pause"} ${item.name}`}>{item.active === false ? "Activate" : "Pause"}</button></div></article>) : <div className="service-empty-state">No services match these filters. Add a service or choose another category.</div>}</section>
+            <section className="panel" id="service-add-form"><div className="section-heading"><div><h2>Add a service</h2><p>Examples: repairs, consulting, design, lessons, catering, installation, or professional services.</p></div></div><form className="data-form" onSubmit={addService}><div><label htmlFor="service-name">Service name</label><input id="service-name" value={serviceForm.name} maxLength={120} onChange={(e) => setServiceForm((v) => ({...v,name:e.target.value}))} required /></div><div><label htmlFor="service-price">Standard price (₦)</label><input id="service-price" type="number" min="1" step="0.01" value={serviceForm.price} onChange={(e) => setServiceForm((v) => ({...v,price:e.target.value}))} required /></div><div><label htmlFor="service-cost">Estimated delivery cost (₦, optional)</label><input id="service-cost" type="number" min="0" step="0.01" value={serviceForm.cost} onChange={(e) => setServiceForm((v) => ({...v,cost:e.target.value}))} /></div><div><label htmlFor="service-description">Description</label><input id="service-description" value={serviceForm.description} maxLength={500} onChange={(e) => setServiceForm((v) => ({...v,description:e.target.value}))} /></div><div className="form-action"><button className="primary-button" disabled={saving}>{saving ? "Saving..." : "Add service"}</button></div></form></section>
             <section className="panel"><div className="section-heading"><div><h2>Your service catalogue</h2><p>Use these saved services when recording customer work.</p></div></div>{serviceCatalog.length === 0 ? <EmptyState text="No services yet. Add your first service above." /> : <div className="table-scroll"><table><thead><tr><th>Service</th><th>Description</th><th>Standard price</th><th>Estimated cost</th><th>Estimated margin</th></tr></thead><tbody>{serviceCatalog.map((item) => {const price=Number(item.standard_price||0);const cost=item.estimated_cost===null?null:Number(item.estimated_cost||0);return <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.description||"—"}</td><td>{money(price)}</td><td>{cost===null?"Not supplied":money(cost)}</td><td>{cost===null?"Cost missing":`${price>0?((price-cost)/price*100).toFixed(1):"0.0"}%`}</td></tr>})}</tbody></table></div>}</section>
           </>
         )}
 
         {showServiceFeatures && page === "service-records" && (
           <>
-            <section className="welcome compact-welcome"><div><p className="eyebrow light">CUSTOMER WORK & PAYMENTS</p><h2>Record every service delivered.</h2><p>Track the full service value, amount collected, and outstanding balance. Credit and partial payments remain visible without being mistaken for cash collected.</p></div><div className="welcome-icon">₦</div></section>
+            <section className="service-page-hero records-hero"><div className="service-hero-icon" aria-hidden="true">▤</div><div className="service-hero-copy"><p className="eyebrow">SERVICE RECORDS</p><h2>Your Service Records</h2><p>View all your service activities, payments and transactions.</p></div><button type="button" className="primary-button" onClick={() => document.getElementById("service-record-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}><span aria-hidden="true">＋</span> Record a Service</button></section>
+            <section className="service-record-summary"><article><span>Total Records</span><strong>{serviceRecords.length}</strong><small>All service activities</small></article><article><span>Completed</span><strong>{serviceRecords.filter((item) => Number(item.paid_amount || 0) >= Number(item.amount || 0)).length}</strong><small>Fully paid services</small></article><article><span>Pending</span><strong>{serviceRecords.filter((item) => Number(item.paid_amount || 0) < Number(item.amount || 0)).length}</strong><small>Balance outstanding</small></article><article><span>Service Revenue</span><strong>{money(serviceRecords.reduce((sum, item) => sum + Number(item.amount || 0), 0))}</strong><small>Total agreed value</small></article></section>
+            <section className="service-record-toolbar"><label className="service-search"><span className="sr-only">Search service records</span><span aria-hidden="true">⌕</span><input type="search" value={recordSearch} onChange={(event) => setRecordSearch(event.target.value)} placeholder="Search records..." /></label><label className="service-filter-select"><span className="sr-only">Filter by payment status</span><select value={recordFilter} onChange={(event) => setRecordFilter(event.target.value)}><option value="all">All statuses</option><option value="paid">Completed</option><option value="partial">Part-paid</option><option value="pending">Pending</option></select></label></section>
+            <section className="panel" id="service-record-form"><div className="section-heading"><div><h2>Record a service</h2><p>Record the agreed value and track payments against each customer job.</p></div></div>{serviceCatalog.length === 0 ? <EmptyState text="Add at least one service in Service Catalogue before recording a job." /> : <form className="data-form" onSubmit={recordService}><div><label htmlFor="record-service">Service</label><select id="record-service" value={serviceRecordForm.service_id} onChange={(event) => { const id = event.target.value; const selected = serviceCatalog.find((item) => String(item.id) === id); setServiceRecordForm((previous) => ({ ...previous, service_id: id, amount: selected ? String(selected.standard_price) : "" })); }} required><option value="">Choose a service</option>{serviceCatalog.filter((item) => item.active !== false).map((item) => <option key={item.id} value={item.id}>{formatProductLabel(item.name)} — {money(item.standard_price)}</option>)}</select></div><div><label htmlFor="record-customer">Customer name (optional)</label><input id="record-customer" value={serviceRecordForm.customer_name} maxLength={160} onChange={(event) => setServiceRecordForm((previous) => ({ ...previous, customer_name: event.target.value }))} /></div><div><label htmlFor="record-amount">Agreed service amount (₦)</label><input id="record-amount" type="number" min="0.01" step="0.01" value={serviceRecordForm.amount} onChange={(event) => setServiceRecordForm((previous) => ({ ...previous, amount: event.target.value }))} required /></div><div><label htmlFor="record-paid">Amount paid so far (₦)</label><input id="record-paid" type="number" min="0" step="0.01" value={serviceRecordForm.paid_amount} onChange={(event) => setServiceRecordForm((previous) => ({ ...previous, paid_amount: event.target.value }))} required /></div><div><label htmlFor="record-date">Service date</label><input id="record-date" type="date" value={serviceRecordForm.service_date} onChange={(event) => setServiceRecordForm((previous) => ({ ...previous, service_date: event.target.value }))} required /></div><div><label htmlFor="record-notes">Work details / notes</label><input id="record-notes" value={serviceRecordForm.notes} maxLength={1000} onChange={(event) => setServiceRecordForm((previous) => ({ ...previous, notes: event.target.value }))} /></div><div className="form-action"><button className="primary-button" disabled={saving}>{saving ? "Recording..." : "Record service"}</button></div></form>}</section>
+            <section className="panel"><div className="section-heading"><div><h2>Service history &amp; receivables</h2><p>Outstanding balance is the agreed amount minus payments received.</p></div></div>{filteredServiceRecords.length === 0 ? <EmptyState text="No service records match these filters." /> : <div className="table-scroll"><table><thead><tr><th>Date</th><th>Service</th><th>Customer</th><th>Amount</th><th>Paid</th><th>Outstanding</th><th>Status / action</th></tr></thead><tbody>{filteredServiceRecords.map((item) => { const paid = Number(item.paid_amount || 0); const amount = Number(item.amount || 0); return <tr key={item.id}><td>{dateLabel(item.service_date)}</td><td><strong>{formatProductLabel(item.service_name_snapshot)}</strong><small className="service-record-reference">{item.receipt_number || `SR-${String(item.id).slice(0, 8)}`}</small></td><td>{item.customer_name || "—"}</td><td>{money(amount)}</td><td>{money(paid)}</td><td>{money(Math.max(0, amount - paid))}</td><td><span className={`service-payment-status ${paid >= amount ? "is-paid" : paid > 0 ? "is-partial" : "is-pending"}`}>{paid >= amount ? "Completed" : paid > 0 ? "Part-paid" : "Pending"}</span>{paid < amount && <div className="service-payment-action"><input aria-label={`Payment amount for ${item.receipt_number || item.service_name_snapshot}`} type="number" min="0.01" max={amount - paid} step="0.01" placeholder="Payment ₦" value={servicePaymentAmounts[item.id] || ""} onChange={(event) => setServicePaymentAmounts((current) => ({ ...current, [item.id]: event.target.value }))} /><button type="button" disabled={saving} onClick={() => collectServicePayment(item)}>Record payment</button></div>}</td></tr>; })}</tbody></table></div>}</section>
+          </>
+        )}
+
+        {showServiceFeatures && page === "service-records-legacy" && (
+          <>
+            <section className="service-page-hero records-hero"><div className="service-hero-icon" aria-hidden="true">▤</div><div className="service-hero-copy"><p className="eyebrow">SERVICE RECORDS</p><h2>Your Service Records</h2><p>View all your service activities, payments and transactions.</p></div><button type="button" className="primary-button" onClick={() => document.getElementById("service-record-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}><span aria-hidden="true">＋</span> Record a Service</button></section>
+            <section className="service-record-summary"><article><span>Total Records</span><strong>{serviceRecords.length}</strong><small>All service activities</small></article><article><span>Completed</span><strong>{serviceRecords.filter((item) => Number(item.paid_amount || 0) >= Number(item.amount || 0)).length}</strong><small>Fully paid services</small></article><article><span>Pending</span><strong>{serviceRecords.filter((item) => Number(item.paid_amount || 0) < Number(item.amount || 0)).length}</strong><small>Balance outstanding</small></article><article><span>Service Revenue</span><strong>{money(serviceRecords.reduce((sum, item) => sum + Number(item.amount || 0), 0))}</strong><small>Total agreed value</small></article></section>
+            <section className="service-record-toolbar"><label className="service-search"><span className="sr-only">Search service records</span><span aria-hidden="true">⌕</span><input type="search" value={recordSearch} onChange={(event) => setRecordSearch(event.target.value)} placeholder="Search records..." /></label><label className="service-filter-select"><span className="sr-only">Filter by payment status</span><select value={recordFilter} onChange={(event) => setRecordFilter(event.target.value)}><option value="all">All statuses</option><option value="paid">Completed</option><option value="partial">Part-paid</option><option value="pending">Pending</option></select></label></section>
             <section className="metrics"><article className="metric-card"><span>Service revenue recorded</span><h2>{money(serviceRecords.reduce((sum,item)=>sum+Number(item.amount||0),0))}</h2><p>Full value of recorded services</p></article><article className="metric-card"><span>Payments collected</span><h2>{money(serviceRecords.reduce((sum,item)=>sum+Number(item.paid_amount||0),0))}</h2></article><article className="metric-card"><span>Outstanding balances</span><h2>{money(serviceRecords.reduce((sum,item)=>sum+Math.max(0,Number(item.amount||0)-Number(item.paid_amount||0)),0))}</h2></article></section>
             <section className="panel"><div className="section-heading"><div><h2>Record a service</h2><p>The full service amount is added to revenue; the paid amount is tracked separately for receivables.</p></div></div>{serviceCatalog.length===0 ? <EmptyState text="Add at least one service in Service Catalogue before recording a job." /> : <form className="data-form" onSubmit={recordService}><div><label htmlFor="record-service">Service</label><select id="record-service" value={serviceRecordForm.service_id} onChange={(e)=>{const id=e.target.value;const selected=serviceCatalog.find((item)=>String(item.id)===id);setServiceRecordForm((v)=>({...v,service_id:id,amount:selected?String(selected.standard_price):""}))}} required><option value="">Choose a service</option>{serviceCatalog.filter((item)=>item.active!==false).map((item)=><option key={item.id} value={item.id}>{item.name} — {money(item.standard_price)}</option>)}</select></div><div><label htmlFor="record-customer">Customer name (optional)</label><input id="record-customer" value={serviceRecordForm.customer_name} maxLength={160} onChange={(e)=>setServiceRecordForm((v)=>({...v,customer_name:e.target.value}))}/></div><div><label htmlFor="record-amount">Agreed service amount (₦)</label><input id="record-amount" type="number" min="0.01" step="0.01" value={serviceRecordForm.amount} onChange={(e)=>setServiceRecordForm((v)=>({...v,amount:e.target.value}))} required/></div><div><label htmlFor="record-paid">Amount paid so far (₦)</label><input id="record-paid" type="number" min="0" step="0.01" value={serviceRecordForm.paid_amount} onChange={(e)=>setServiceRecordForm((v)=>({...v,paid_amount:e.target.value}))} required/></div><div><label htmlFor="record-date">Service date</label><input id="record-date" type="date" value={serviceRecordForm.service_date} onChange={(e)=>setServiceRecordForm((v)=>({...v,service_date:e.target.value}))} required/></div><div><label htmlFor="record-notes">Work details / notes</label><input id="record-notes" value={serviceRecordForm.notes} maxLength={1000} onChange={(e)=>setServiceRecordForm((v)=>({...v,notes:e.target.value}))}/></div><div className="form-action"><button className="primary-button" disabled={saving}>{saving?"Saving...":"Record service"}</button></div></form>}</section>
             <section className="panel"><div className="section-heading"><div><h2>Service history & receivables</h2><p>Historical records remain visible. Outstanding = agreed amount minus amount paid.</p></div></div>{serviceRecords.length===0?<EmptyState text="No service records yet. Record your first completed or agreed service above."/>:<div className="table-scroll"><table><thead><tr><th>Receipt</th><th>Date</th><th>Service</th><th>Customer</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Est. profit</th><th>Status / collect payment</th></tr></thead><tbody>{serviceRecords.map((item)=><tr key={item.id}><td><strong>{item.receipt_number||`SR-${String(item.id).slice(0,8)}`}</strong></td><td>{dateLabel(item.service_date)}</td><td>{item.service_name_snapshot}</td><td>{item.customer_name||"—"}</td><td>{money(item.amount)}</td><td>{money(item.paid_amount)}</td><td>{money(Math.max(0,Number(item.amount||0)-Number(item.paid_amount||0)))}</td><td>{item.estimated_cost_snapshot===null||item.estimated_cost_snapshot===undefined?"Cost missing":money(Number(item.amount||0)-Number(item.estimated_cost_snapshot||0))}</td><td><div>{Number(item.paid_amount||0)>=Number(item.amount||0)?"Paid":Number(item.paid_amount||0)>0?"Part-paid":"Outstanding"}</div>{Number(item.amount||0)>Number(item.paid_amount||0)&&<div className="table-actions" style={{marginTop:8}}><input aria-label={`Payment amount for ${item.receipt_number}`} type="number" min="0.01" max={Math.max(0,Number(item.amount||0)-Number(item.paid_amount||0))} step="0.01" placeholder="Payment ₦" value={servicePaymentAmounts[item.id]||""} onChange={(e)=>setServicePaymentAmounts((current)=>({...current,[item.id]:e.target.value}))} style={{maxWidth:120}}/><button type="button" disabled={saving} onClick={()=>collectServicePayment(item)}>Record payment</button></div>}</td></tr>)}</tbody></table></div>}</section>
@@ -3004,6 +3194,10 @@ function App() {
             <div className="module-preview-heading"><span className="module-preview-icon">✦</span><div><p className="eyebrow">MARGINTRIX WORKSPACE</p><h1>{allNavItems.find(([id]) => id === page)?.[2] || "Business module"}</h1><p>{modulePreviewContent[page]?.intro}</p></div></div>
             {page === "settings" ? (
               <section className="panel appearance-settings-panel">
+                <form className="settings-workspace-form" onSubmit={saveBusinessProfile}>
+                  <div><label htmlFor="settings-business-name">Workspace name</label><input id="settings-business-name" value={profileForm.business_name} maxLength={120} onChange={(event) => setProfileForm((previous) => ({ ...previous, business_name: event.target.value }))} required /><small>Shown across your MarginTrix workspace.</small></div>
+                  <button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving..." : "Save workspace name"}</button>
+                </form>
                 <div className="appearance-brand-preview">
                   <img src={theme === "dark" ? darkLogo : lightLogo} alt="MarginTrix logo" />
                   <div><strong>MarginTrix</strong><span>Workspace appearance</span></div>
