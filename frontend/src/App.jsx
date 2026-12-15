@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import "./App.css";
 import Signup from "./Signup";
 import Login from "./Login";
@@ -779,14 +779,25 @@ function App() {
       .slice(0, 3);
   }, [salesHistory, transactions]);
 
-  function showError(text) {
+  const showError = useCallback((text) => {
     setError(text);
     setMessage("");
-  }
+  }, []);
 
-  function showMessage(text) {
+  const showMessage = useCallback((text) => {
     setMessage(text);
     setError("");
+  }, []);
+
+  function loadReadNotificationIds(userId) {
+    try {
+      const saved = window.localStorage.getItem(
+        `margintrix_read_notifications_${userId}`
+      );
+      setReadNotificationIds(saved ? JSON.parse(saved) : []);
+    } catch {
+      setReadNotificationIds([]);
+    }
   }
 
   async function submitAI(promptText) {
@@ -804,7 +815,11 @@ function App() {
         throw new Error("Your session has expired. Please sign in again.");
       }
 
-      const response = await fetch("/api/ai", {
+      const aiApiBaseUrl = String(import.meta.env.VITE_AI_API_URL || "").trim();
+      const aiEndpoint = aiApiBaseUrl
+        ? `${aiApiBaseUrl.replace(/\/$/, "")}/api/ai`
+        : "/api/ai";
+      const response = await fetch(aiEndpoint, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -826,6 +841,7 @@ function App() {
           snapshot: result.snapshot,
           sources: result.sources || [],
           researched: Boolean(result.researched),
+          analysisType: result.analysisType || "records",
         },
       ]);
       setAiPrompt("");
@@ -841,7 +857,7 @@ function App() {
     submitAI(aiPrompt);
   }
 
-  async function loadBusinessData(userId) {
+  const loadBusinessData = useCallback(async (userId) => {
     if (!userId) return;
 
     setLoading(true);
@@ -934,7 +950,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [showError]);
 
   useEffect(() => {
     try { window.localStorage.setItem("margintrix_theme", theme); } catch { /* storage may be unavailable */ }
@@ -959,6 +975,8 @@ function App() {
           user: getUserDetails(data.session.user),
           token: data.session.access_token,
         });
+        loadReadNotificationIds(data.session.user.id);
+        loadBusinessData(data.session.user.id);
         setPage("dashboard");
       } else {
         setAuth(null);
@@ -980,6 +998,8 @@ function App() {
           user: getUserDetails(session.user),
           token: session.access_token,
         });
+        loadReadNotificationIds(session.user.id);
+        loadBusinessData(session.user.id);
         setPage("dashboard");
       } else {
         setAuth(null);
@@ -995,21 +1015,7 @@ function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, []);
-
-  useEffect(() => {
-    if (user?.id) loadBusinessData(user.id);
-  }, [user?.id]);
-
-  useEffect(() => {
-    if (!user?.id) return;
-    try {
-      const saved = window.localStorage.getItem(`margintrix_read_notifications_${user.id}`);
-      setReadNotificationIds(saved ? JSON.parse(saved) : []);
-    } catch {
-      setReadNotificationIds([]);
-    }
-  }, [user?.id]);
+  }, [loadBusinessData, showError]);
 
   const normalizedBusinessType = normalizeBusinessType(profile.business_type);
   const businessTypeLocked = hasSavedBusinessType && !user?.emailVerified;
@@ -1715,7 +1721,7 @@ function App() {
         <main className="public-landing">
           <header className="landing-header"><a className="landing-brand" href="/" aria-label="MarginTrix home"><img src={lightLogo} alt="" /><span>Margin<span>Trix</span></span></a><nav aria-label="Public navigation"><a href="#features">Platform</a><button type="button" className="landing-signin" onClick={() => setPage("login")}>Sign in</button><button type="button" className="primary-button" onClick={() => setPage("signup")}>Create account <span aria-hidden="true">→</span></button></nav></header>
           <section className="landing-hero"><div className="landing-hero-copy"><p className="landing-kicker">BUSINESS INTELLIGENCE FOR EVERYDAY DECISIONS</p><h1>Margin<span>Trix</span></h1><p className="landing-tagline">Know your numbers. Grow with confidence.</p><p className="landing-description">Bring sales, stock, services and expenses into one clear workspace, built for the way Nigerian businesses operate.</p><div className="landing-actions"><button type="button" className="primary-button" onClick={() => setPage("signup")}>Get started <span aria-hidden="true">→</span></button><button type="button" className="landing-demo-link" onClick={() => setPage("login")}>Live demo <span aria-hidden="true">→</span></button></div><div className="landing-proof"><span>₦ Naira-native</span><span>Inventory + services</span><span>Insights from your records</span></div></div><div className="landing-hero-media"><img src="/images/business-services.webp" alt="A service professional planning work with a customer" /><div className="landing-media-caption"><span className="landing-caption-mark">M</span><div><strong>One view of your business</strong><small>Sales · Inventory · Service records</small></div></div></div></section>
-          <section className="landing-features" id="features"><div className="landing-section-heading"><span>THE WORKSPACE</span><h2>Make each business decision clearer.</h2></div><div className="landing-feature-grid"><article><span className="landing-feature-icon">↗</span><h3>Sales tracking</h3><p>Record sales, preserve receipt references and keep the full transaction history visible.</p></article><article><span className="landing-feature-icon">▦</span><h3>Inventory control</h3><p>Track stock quantities, selling prices and low-stock alerts from one workspace.</p></article><article><span className="landing-feature-icon">%</span><h3>Profit margin analytics</h3><p>Compare revenue, expenses and profit margin with clear month-over-month context.</p></article><article><span className="landing-feature-icon">✦</span><h3>AI Workspace</h3><p>Explore a dedicated business intelligence workspace for future secure AI insights.</p></article></div></section>
+          <section className="landing-features" id="features"><div className="landing-section-heading"><span>THE WORKSPACE</span><h2>Make each business decision clearer.</h2></div><div className="landing-feature-grid"><article><span className="landing-feature-icon">↗</span><h3>Sales tracking</h3><p>Record sales, preserve receipt references and keep the full transaction history visible.</p></article><article><span className="landing-feature-icon">▦</span><h3>Inventory control</h3><p>Track stock quantities, selling prices and low-stock alerts from one workspace.</p></article><article><span className="landing-feature-icon">%</span><h3>Profit margin analytics</h3><p>Compare revenue, expenses and profit margin with clear month-over-month context.</p></article><article><span className="landing-feature-icon">✦</span><h3>AI Workspace</h3><p>Ask secure, records-grounded questions and receive prioritized business decisions.</p></article></div></section>
           <section className="landing-pricing" id="pricing"><div className="landing-section-heading"><span>PRICING</span><h2>Start with a free workspace.</h2></div><div className="landing-pricing-card"><div><span className="landing-pricing-label">STARTER</span><strong>Free</strong><p>Use MarginTrix to organise sales, inventory, services and financial records.</p></div><ul><li>Sales and receipt history</li><li>Inventory and stock alerts</li><li>Profit margin insights</li><li>Service catalogue and records</li></ul><button type="button" className="primary-button" onClick={() => setPage("signup")}>Create free account <span aria-hidden="true">→</span></button></div></section>
           <footer className="landing-footer"><span>MarginTrix Business Intelligence</span><button type="button" onClick={() => setPage("signup")}>Start your workspace <span aria-hidden="true">→</span></button></footer>
         </main>
@@ -2029,14 +2035,14 @@ function App() {
               <section className="panel ai-chat-panel">
                 <div className="section-heading"><div><h2>Ask your business assistant</h2><p>Explore your recorded business data in plain language</p></div><span className="ai-status-pill">Live · Secure gateway</span></div>
                 {aiHistory.length === 0 ? (
-                  <div className="ai-chat-empty"><span className="ai-chat-symbol">✦</span><h3>Turn your records into the next best decision.</h3><p>Ask for a diagnosis, live market research, or a scenario-based forecast for your business.</p><div className="ai-suggestion-list"><button type="button" onClick={() => submitAI("Diagnose this month's performance and tell me the three most important decisions to make next.")}>Make my next decisions</button><button type="button" onClick={() => submitAI("Research current market values, demand and competitor signals relevant to my business, then recommend what I should change.")}>Research my market</button><button type="button" onClick={() => submitAI("Predict the next 30 days for my business using my records and current market context. Show best, base and worst-case scenarios.")}>Predict next 30 days</button><button type="button" onClick={() => submitAI("Which stock or service balances need immediate attention, and what should I do today?")}>Prioritize today’s actions</button></div></div>
+                  <div className="ai-chat-empty"><span className="ai-chat-symbol">✦</span><h3>Turn your records into the next best decision.</h3><p>Ask for a diagnosis, market-resource analysis, or a scenario-based forecast for your business.</p><div className="ai-suggestion-list"><button type="button" onClick={() => submitAI("Diagnose this month's performance and tell me the three most important decisions to make next.")}>Make my next decisions</button><button type="button" onClick={() => submitAI("Analyse market demand, selling prices and stock signals from my business records, then recommend what I should change.")}>Analyse my market resources</button><button type="button" onClick={() => submitAI("Predict the next 30 days for my business using my records and current market context. Show best, base and worst-case scenarios.")}>Predict next 30 days</button><button type="button" onClick={() => submitAI("Which stock or service balances need immediate attention, and what should I do today?")}>Prioritize today’s actions</button></div></div>
                 ) : (
-                  <div className="ai-conversation" aria-live="polite">{aiHistory.map((item) => <article className="ai-conversation-item" key={item.id}><div className="ai-user-question"><span>You</span><p>{item.prompt}</p></div><div className="ai-answer"><span>MarginTrix AI {item.researched ? "· Live market research" : "· Records analysis"}</span><p>{item.answer}</p>{item.sources?.length > 0 && <div className="ai-source-list"><strong>Research sources</strong>{item.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</div>}</div></article>)}</div>
+                  <div className="ai-conversation" aria-live="polite">{aiHistory.map((item) => <article className="ai-conversation-item" key={item.id}><div className="ai-user-question"><span>You</span><p>{item.prompt}</p></div><div className="ai-answer"><span>MarginTrix AI · {item.analysisType === "market" ? "Market-resource analysis" : "Records analysis"}</span><p>{item.answer}</p>{item.sources?.length > 0 && <div className="ai-source-list"><strong>Research sources</strong>{item.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</div>}</div></article>)}</div>
                 )}
                 {aiHistory.length > 0 && <div className="ai-followup-actions" aria-label="Suggested follow-up decisions"><button type="button" disabled={aiLoading} onClick={() => submitAI("Turn the answer above into a three-step plan for this week, with exact numbers and priorities.")}>Create this week’s plan</button><button type="button" disabled={aiLoading} onClick={() => submitAI("Predict the next 30 days with best, base and worst-case scenarios, and show the assumptions behind each scenario.")}>Predict next 30 days</button><button type="button" disabled={aiLoading} onClick={() => submitAI("What should I monitor next, and which result would prove that the decision worked?")}>Define success checks</button><button type="button" disabled={aiLoading} onClick={() => setAiHistory([])}>Clear conversation</button></div>}
                 {aiLoading && <div className="ai-thinking" role="status">Analysing your business records…</div>}
                 <form className="ai-prompt-form" onSubmit={askAI}><input value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} placeholder="Ask a question about your business…" aria-label="Ask the business assistant" maxLength={1500} /><button type="submit" disabled={!aiPrompt.trim() || aiLoading}>{aiLoading ? "Thinking..." : "Send question"}</button></form>
-                <p className="ai-privacy-note">Your question is authenticated and analysed through the secure server-side gateway. The API key is never exposed in the browser.</p>
+                <p className="ai-privacy-note">Your question is authenticated and analysed by the MarginTrix Python AI service using your account records.</p>
               </section>
               <aside className="ai-side-column">
                 <section className="panel ai-summary-panel"><h2>Live business snapshot</h2><p>Calculated from the records currently loaded in this workspace</p><div className="ai-snapshot-row"><span>Revenue</span><strong>{money(monthTotals.revenue)}</strong></div><div className="ai-snapshot-row"><span>Expenses</span><strong>{money(monthTotals.expenses)}</strong></div><div className="ai-snapshot-row"><span>Profit / loss</span><strong className={monthTotals.profit < 0 ? "negative" : "positive"}>{money(monthTotals.profit)}</strong></div><div className="ai-snapshot-row"><span>Profit margin</span><strong>{monthTotals.margin.toFixed(1)}%</strong></div></section>
